@@ -337,11 +337,12 @@ class RobinhoodClient:
 
         try:
             with session_store.open() as file:
-                pickle_data = json.load(file)
-                access_token = pickle_data["access_token"]
-                token_type = pickle_data["token_type"]
-                refresh_token = pickle_data["refresh_token"]
-                device_token = pickle_data["device_token"]
+                data_store = json.load(file)
+                access_token = data_store["access_token"]
+                token_type = data_store["token_type"]
+                refresh_token = data_store["refresh_token"]
+                device_token = data_store["device_token"]
+                expires = data_store["expires"]
 
             self._device_token = device_token
             self._logged_in = True
@@ -355,7 +356,7 @@ class RobinhoodClient:
             return {
                 "access_token": access_token,
                 "token_type": token_type,
-                "expires_in": 86400,
+                "expires_in": expires - int(time.time()),
                 "scope": "internal",
                 "detail": f"logged in using authentication in {str(session_store)}",
                 "backup_code": None,
@@ -753,6 +754,7 @@ class RobinhoodClient:
                     if session_store.suffix != ".json":
                         raise ValueError("'session_store' will need to be a JSON file.")
                     session_data = {
+                        "expires": int(time.time()) + expires_in,
                         "token_type": data["token_type"],
                         "access_token": data["access_token"],
                         "refresh_token": data["refresh_token"],
