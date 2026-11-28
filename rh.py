@@ -1,29 +1,26 @@
 """
-Minimalistic drop-in replacement for robin_stocks robinhood module.
-Contains only: login, load_portfolio_profile, get_quotes, get_all_positions,
+Minimalistic Robinhood API client as a class.
+Contains: login, load_portfolio_profile, get_quotes, get_all_positions,
 get_watchlist_by_name, get_stock_historicals and their dependencies.
 """
 
-import getpass
 import json
+import logging
 import os
 import secrets
-import sys
 import threading
 import time
-from functools import wraps
 from typing import Any, Dict, List, Optional, Union
 
 import requests
 
-
 # =============================================================================
-# GLOBALS
+# CONSTANTS
 # =============================================================================
 
-LOGGED_IN = False
-SESSION = requests.Session()
-SESSION.headers = {
+INDEX_OPT_SYMBOLS = ("SPX", "NDX", "VIX", "RUT", "XSP")
+
+DEFAULT_HEADERS = {
     "Accept": "*/*",
     "Accept-Encoding": "gzip,deflate,br",
     "Accept-Language": "en-US,en;q=1",
@@ -33,91 +30,32 @@ SESSION.headers = {
     "User-Agent": "*",
 }
 
-OUTPUT = sys.stdout
-
-RATE_LIMIT_ENABLED = False
-RATE_LIMIT_DELAY = 1.0
-LAST_REQUEST_TIME = 0.0
-_RATE_LIMIT_LOCK = threading.Lock()
-
-INDEX_OPT_SYMBOLS = ("SPX", "NDX", "VIX", "RUT", "XSP")
+LOGIN_URL = "https://api.robinhood.com/oauth2/token/"
+CLIENT_ID = "c82SH0WZOsabOXGP2sxqcj34FxkvfnWRZBKlBjFS"
 
 
-# =============================================================================
-# GLOBAL STATE HELPERS
-# =============================================================================
-
-def set_login_state(logged_in: bool) -> None:
-    global LOGGED_IN
-    LOGGED_IN = logged_in
-
-
-def set_output(output) -> None:
-    global OUTPUT
-    OUTPUT = output
-
-
-def get_output():
-    global OUTPUT
-    return OUTPUT
+def default_logger() -> logging.Logger:
+    logger = logging.getLogger("PyRobinhood")
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(logging.StreamHandler())
+    return logger
 
 
 # =============================================================================
-# RATE LIMITING
+# ERROR MESSAGES
 # =============================================================================
 
-def _apply_rate_limit() -> None:
-    if not RATE_LIMIT_ENABLED:
-        return
-    global LAST_REQUEST_TIME
-    with _RATE_LIMIT_LOCK:
-        current_time = time.time()
-        time_since_last_request = current_time - LAST_REQUEST_TIME
-        if time_since_last_request < RATE_LIMIT_DELAY:
-            time.sleep(RATE_LIMIT_DELAY - time_since_last_request)
-        LAST_REQUEST_TIME = time.time()
+def error_argument_not_key_in_dictionary(keyword: str) -> str:
+    return f'The keyword "{keyword}" is not a key in the dictionary.'
 
 
-def enable_rate_limiting(delay: float = 1.0) -> None:
-    global RATE_LIMIT_ENABLED, RATE_LIMIT_DELAY
-    RATE_LIMIT_ENABLED = True
-    RATE_LIMIT_DELAY = delay
-
-
-def disable_rate_limiting() -> None:
-    global RATE_LIMIT_ENABLED
-    RATE_LIMIT_ENABLED = False
-
-
-# =============================================================================
-# DECORATORS
-# =============================================================================
-
-def login_required(func):
-    @wraps(func)
-    def login_wrapper(*args, **kwargs):
-        global LOGGED_IN
-        if not LOGGED_IN:
-            raise Exception(f"{func.__name__} can only be called when logged in")
-        return func(*args, **kwargs)
-    return login_wrapper
-
-
-def convert_none_to_string(func):
-    @wraps(func)
-    def string_wrapper(*args, **kwargs):
-        result = func(*args, **kwargs)
-        return result if result else ""
-    return string_wrapper
+def error_ticker_does_not_exist(ticker: str) -> str:
+    return f'Warning: "{ticker}" is not a valid stock ticker. It is being ignored'
 
 
 # =============================================================================
 # URL ENDPOINTS
 # =============================================================================
-
-def login_url() -> str:
-    return "https://api.robinhood.com/oauth2/token/"
-
 
 def portfolio_profile_url(account_number: Optional[str] = None) -> str:
     if account_number:
@@ -135,7 +73,7 @@ def positions_url(account_number: Optional[str] = None) -> str:
     return "https://api.robinhood.com/positions/"
 
 
-def watchlists_url(name: Optional[str] = None, add: bool = False) -> str:
+def watchlists_url(name: Optional[str] = None) -> str:
     if name:
         return "https://api.robinhood.com/midlands/lists/items/"
     return "https://api.robinhood.com/midlands/lists/default/"
@@ -150,120 +88,10 @@ def instruments_url() -> str:
 
 
 # =============================================================================
-# ERROR MESSAGES
-# =============================================================================
-
-def error_argument_not_key_in_dictionary(keyword: str) -> str:
-    return f'Error: The keyword "{keyword}" is not a key in the dictionary.'
-
-
-def error_ticker_does_not_exist(ticker: str) -> str:
-    return f'Warning: "{ticker}" is not a valid stock ticker. It is being ignored'
-
-
-# =============================================================================
-# CORE HTTP FUNCTIONS
-# =============================================================================
-
-def update_session(key: str, value: str) -> None:
-    SESSION.headers[key] = value
-
-
-def request_get(
-    url: str,
-    dataType: str = "regular",
-    payload: Optional[Dict] = None,
-    jsonify_data: bool = True
-) -> Any:
-    _apply_rate_limit()
-    if dataType in ("results", "pagination"):
-        data = [None]
-    else:
-        data = None
-    res = None
-    if jsonify_data:
-        try:
-            res = SESSION.get(url, params=payload)
-            res.raise_for_status()
-            data = res.json()
-        except (requests.exceptions.HTTPError, AttributeError) as message:
-            print(message, file=get_output())
-            return data
-    else:
-        res = SESSION.get(url, params=payload)
-        return res
-
-    if dataType == "results":
-        try:
-            data = data["results"]
-        except KeyError as message:
-            print(f"{message} is not a key in the dictionary", file=get_output())
-            return [None]
-    elif dataType == "pagination":
-        counter = 2
-        nextData = data
-        try:
-            data = data["results"]
-        except KeyError as message:
-            print(f"{message} is not a key in the dictionary", file=get_output())
-            return [None]
-
-        if nextData.get("next"):
-            print("Found Additional pages.", file=get_output())
-        while nextData.get("next"):
-            _apply_rate_limit()
-            try:
-                res = SESSION.get(nextData["next"])
-                res.raise_for_status()
-                nextData = res.json()
-            except Exception:
-                print("Additional pages exist but could not be loaded.", file=get_output())
-                return data
-            print(f"Loading page {counter} ...", file=get_output())
-            counter += 1
-            for item in nextData["results"]:
-                data.append(item)
-    elif dataType == "indexzero":
-        try:
-            data = data["results"][0]
-        except (KeyError, IndexError):
-            return None
-
-    return data
-
-
-def request_post(
-    url: str,
-    payload: Optional[Dict] = None,
-    timeout: int = 16,
-    json: bool = False,
-    jsonify_data: bool = True
-) -> Any:
-    _apply_rate_limit()
-    data = None
-    res = None
-    try:
-        if json:
-            update_session("Content-Type", "application/json")
-            res = SESSION.post(url, json=payload, timeout=timeout)
-            update_session("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
-        else:
-            res = SESSION.post(url, data=payload, timeout=timeout)
-        if res.status_code not in [200, 201, 202, 204, 301, 302, 303, 304, 307, 400, 401, 402, 403]:
-            raise Exception(f"Received {res.status_code}")
-        data = res.json()
-    except Exception as message:
-        print(f"Error in request_post: {message}", file=get_output())
-    if jsonify_data:
-        return data
-    return res
-
-
-# =============================================================================
 # DATA HELPERS
 # =============================================================================
 
-def filter_data(data: Any, info: Optional[str]) -> Any:
+def filter_data(data: Any, info: Optional[str], logger: logging.Logger) -> Any:
     if data is None:
         return data
     elif data == [None]:
@@ -271,24 +99,26 @@ def filter_data(data: Any, info: Optional[str]) -> Any:
     elif isinstance(data, list):
         if len(data) == 0:
             return []
-        compareDict = data[0]
-        noneType = []
+        compare_dict = data[0]
+        none_type = []
     elif isinstance(data, dict):
-        compareDict = data
-        noneType = None
+        compare_dict = data
+        none_type = None
+    else:
+        raise ValueError(f"Invalid data type: {type(data)}\n{data}")
 
     if info is not None:
-        if info in compareDict and isinstance(data, list):
+        if info in compare_dict and isinstance(data, list):
             return [x[info] for x in data]
-        elif info in compareDict and isinstance(data, dict):
+        elif info in compare_dict and isinstance(data, dict):
             return data[info]
         else:
-            print(error_argument_not_key_in_dictionary(info), file=get_output())
-            return noneType
+            logger.error(error_argument_not_key_in_dictionary(info))
+            return none_type
     return data
 
 
-def inputs_to_set(inputSymbols: Union[str, List, tuple, set]) -> List[str]:
+def inputs_to_set(input_symbols: Union[str, List, tuple, set]) -> List[str]:
     symbols_list = []
     symbols_set = set()
 
@@ -298,30 +128,14 @@ def inputs_to_set(inputSymbols: Union[str, List, tuple, set]) -> List[str]:
             symbols_set.add(symbol)
             symbols_list.append(symbol)
 
-    if isinstance(inputSymbols, str):
-        add_symbol(inputSymbols)
-    elif isinstance(inputSymbols, (list, tuple, set)):
-        inputSymbols = [comp for comp in inputSymbols if isinstance(comp, str)]
-        for item in inputSymbols:
+    if isinstance(input_symbols, str):
+        add_symbol(input_symbols)
+    elif isinstance(input_symbols, (list, tuple, set)):
+        input_symbols = [comp for comp in input_symbols if isinstance(comp, str)]
+        for item in input_symbols:
             add_symbol(item)
 
     return symbols_list
-
-
-def id_for_stock(symbol: str) -> Optional[str]:
-    try:
-        symbol = symbol.upper().strip()
-    except AttributeError as message:
-        print(message, file=get_output())
-        return None
-
-    if symbol in INDEX_OPT_SYMBOLS:
-        url = "https://api.robinhood.com/indexes/"
-    else:
-        url = instruments_url()
-    payload = {"symbol": symbol}
-    data = request_get(url, "indexzero", payload)
-    return filter_data(data, "id")
 
 
 def round_price(price: Union[float, int]) -> float:
@@ -344,334 +158,524 @@ def generate_device_token() -> str:
     return token
 
 
-def _get_sherrif_id(data: Dict) -> str:
-    if "id" in data:
-        return data["id"]
-    raise Exception("Error: No verification ID returned in user-machine response")
+# =============================================================================
+# MAIN CLIENT CLASS
+# =============================================================================
 
+class RobinhoodClient:
+    """Minimalistic Robinhood API client with no global state."""
 
-def _validate_sherrif_id(device_token: str, workflow_id: str) -> None:
-    print("Starting verification process...")
-    pathfinder_url = "https://api.robinhood.com/pathfinder/user_machine/"
-    machine_payload = {"device_id": device_token, "flow": "suv", "input": {"workflow_id": workflow_id}}
-    machine_data = request_post(pathfinder_url, machine_payload, json=True)
+    def __init__(
+            self,
+            logger: logging.Logger = default_logger(),
+            rate_limit_enabled: bool = False,
+            rate_limit_delay: float = 1.0,
+    ):
+        """Initialize the client.
 
-    machine_id = _get_sherrif_id(machine_data)
-    inquiries_url = f"https://api.robinhood.com/pathfinder/inquiries/{machine_id}/user_view/"
+        Args:
+            logger: Bring your own logger. Defaults to stream handler.
+            rate_limit_enabled: Enable automatic rate limiting
+            rate_limit_delay: Seconds between requests when rate limiting enabled
+        """
+        self.logger = logger
+        self._session = requests.Session()
+        self._session.headers.update(DEFAULT_HEADERS)
+        self._logged_in = False
+        self._rate_limit_enabled = rate_limit_enabled
+        self._rate_limit_delay = rate_limit_delay
+        self._last_request_time = 0.0
+        self._rate_limit_lock = threading.Lock()
+        self._device_token = None
 
-    start_time = time.time()
+    # -------------------------------------------------------------------------
+    # PROPERTIES
+    # -------------------------------------------------------------------------
 
-    while time.time() - start_time < 120:
-        time.sleep(5)
-        inquiries_response = request_get(inquiries_url)
+    @property
+    def logged_in(self) -> bool:
+        return self._logged_in
 
-        if not inquiries_response:
-            print("Error: No response from Robinhood API. Retrying...")
-            continue
+    @property
+    def session(self) -> requests.Session:
+        return self._session
 
-        if "context" in inquiries_response and "sheriff_challenge" in inquiries_response["context"]:
-            challenge = inquiries_response["context"]["sheriff_challenge"]
-            challenge_type = challenge["type"]
-            challenge_status = challenge["status"]
-            challenge_id = challenge["id"]
-            if challenge_type == "prompt":
-                print("Check robinhood app for device approvals method...")
-                prompt_url = f"https://api.robinhood.com/push/{challenge_id}/get_prompts_status/"
-                while True:
-                    time.sleep(5)
-                    prompt_challenge_status = request_get(url=prompt_url)
-                    if prompt_challenge_status.get("challenge_status") == "validated":
-                        break
-                break
+    # -------------------------------------------------------------------------
+    # RATE LIMITING
+    # -------------------------------------------------------------------------
 
-            if challenge_status == "validated":
-                print("Verification successful!")
-                break
+    def _apply_rate_limit(self) -> None:
+        if not self._rate_limit_enabled:
+            return
+        with self._rate_limit_lock:
+            current_time = time.time()
+            time_since_last_request = current_time - self._last_request_time
+            if time_since_last_request < self._rate_limit_delay:
+                time.sleep(self._rate_limit_delay - time_since_last_request)
+            self._last_request_time = time.time()
 
-            if challenge_type in ["sms", "email"] and challenge_status == "issued":
-                user_code = input(f"Enter the {challenge_type} verification code sent to your device: ")
-                challenge_url = f"https://api.robinhood.com/challenge/{challenge_id}/respond/"
-                challenge_payload = {"response": user_code}
-                challenge_response = request_post(challenge_url, challenge_payload)
+    def enable_rate_limiting(self, delay: float = 1.0) -> None:
+        self._rate_limit_enabled = True
+        self._rate_limit_delay = delay
 
-                if challenge_response.get("status") == "validated":
+    def disable_rate_limiting(self) -> None:
+        self._rate_limit_enabled = False
+
+    # -------------------------------------------------------------------------
+    # LOGIN CHECK HELPER
+    # -------------------------------------------------------------------------
+
+    def _ensure_logged_in(self, method_name: str) -> None:
+        """Raise exception if not logged in."""
+        if not self._logged_in:
+            raise Exception(f"{method_name} can only be called when logged in")
+
+    # -------------------------------------------------------------------------
+    # CORE HTTP METHODS
+    # -------------------------------------------------------------------------
+
+    def _update_session(self, key: str, value: str) -> None:
+        self._session.headers[key] = value
+
+    def _request_get(
+            self,
+            url: str,
+            data_type: str = "regular",
+            payload: Optional[Dict] = None,
+            jsonify_data: bool = True
+    ) -> Any:
+        self._apply_rate_limit()
+        if data_type in ("results", "pagination"):
+            data = [None]
+        else:
+            data = None
+        if jsonify_data:
+            try:
+                res = self._session.get(url, params=payload)
+                res.raise_for_status()
+                data = res.json()
+            except (requests.exceptions.HTTPError, AttributeError) as message:
+                self.logger.error(message)
+                return data
+        else:
+            res = self._session.get(url, params=payload)
+            return res
+
+        if data_type == "results":
+            try:
+                data = data["results"]
+            except KeyError as message:
+                self.logger.error("%s is not a key in the dictionary", message)
+                return [None]
+        elif data_type == "pagination":
+            counter = 2
+            next_data = data
+            try:
+                data = data["results"]
+            except KeyError as message:
+                self.logger.error("%s is not a key in the dictionary", message)
+                return [None]
+
+            if next_data.get("next"):
+                self.logger.info("Found additional pages")
+            while next_data.get("next"):
+                self._apply_rate_limit()
+                try:
+                    res = self._session.get(next_data["next"])
+                    res.raise_for_status()
+                    next_data = res.json()
+                except Exception as exc:
+                    self.logger.error("Additional pages exist but could not be loaded.")
+                    self.logger.exception(exc)
+                    return data
+                self.logger.debug(f"Loading page %d ...", counter)
+                counter += 1
+                for item in next_data["results"]:
+                    data.append(item)
+        elif data_type == "indexzero":
+            try:
+                data = data["results"][0]
+            except (KeyError, IndexError) as warn:
+                self.logger.warning(warn)
+                return None
+
+        return data
+
+    def _request_post(
+            self,
+            url: str,
+            payload: Optional[Dict] = None,
+            timeout: int = 16,
+            is_json: bool = False,
+            jsonify_data: bool = True
+    ) -> Any:
+        self._apply_rate_limit()
+        data = None
+        res = None
+        try:
+            if is_json:
+                self._update_session("Content-Type", "application/json")
+                res = self._session.post(url, json=payload, timeout=timeout)
+                self._update_session("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+            else:
+                res = self._session.post(url, data=payload, timeout=timeout)
+            if res.status_code not in [200, 201, 202, 204, 301, 302, 303, 304, 307, 400, 401, 402, 403]:
+                raise Exception(f"Received {res.status_code}")
+            data = res.json()
+        except Exception as message:
+            self.logger.error("Error in request_post")
+            self.logger.exception(message)
+        if jsonify_data:
+            return data
+        return res
+
+    # -------------------------------------------------------------------------
+    # HELPER METHODS
+    # -------------------------------------------------------------------------
+
+    def _id_for_stock(self, symbol: str) -> Optional[str]:
+        try:
+            symbol = symbol.upper().strip()
+        except AttributeError as message:
+            self.logger.exception(message)
+            return None
+
+        if symbol in INDEX_OPT_SYMBOLS:
+            url = "https://api.robinhood.com/indexes/"
+        else:
+            url = instruments_url()
+        payload = {"symbol": symbol}
+        data = self._request_get(url, "indexzero", payload)
+        return filter_data(data, "id", self.logger)
+
+    @staticmethod
+    def _get_sherrif_id(data: Dict) -> str:
+        if "id" in data:
+            return data["id"]
+        raise Exception("No verification ID returned in user-machine response")
+
+    def _validate_sherrif_id(self, device_token: str, workflow_id: str) -> None:
+        self.logger.debug("Starting verification process...")
+        pathfinder_url = "https://api.robinhood.com/pathfinder/user_machine/"
+        machine_payload = {"device_id": device_token, "flow": "suv", "input": {"workflow_id": workflow_id}}
+        machine_data = self._request_post(pathfinder_url, machine_payload, is_json=True)
+
+        machine_id = self._get_sherrif_id(machine_data)
+        inquiries_url = f"https://api.robinhood.com/pathfinder/inquiries/{machine_id}/user_view/"
+
+        start_time = time.time()
+
+        while time.time() - start_time < 120:
+            time.sleep(5)
+            inquiries_response = self._request_get(inquiries_url)
+
+            if not inquiries_response:
+                self.logger.warning("No response from Robinhood API. Retrying...")
+                continue
+
+            if "context" in inquiries_response and "sheriff_challenge" in inquiries_response["context"]:
+                challenge = inquiries_response["context"]["sheriff_challenge"]
+                challenge_type = challenge["type"]
+                challenge_status = challenge["status"]
+                challenge_id = challenge["id"]
+                if challenge_type == "prompt":
+                    self.logger.info("Check robinhood app for device approvals method...")
+                    prompt_url = f"https://api.robinhood.com/push/{challenge_id}/get_prompts_status/"
+                    while True:
+                        time.sleep(5)
+                        prompt_challenge_status = self._request_get(url=prompt_url)
+                        if prompt_challenge_status.get("challenge_status") == "validated":
+                            break
                     break
 
-    inquiries_url = f"https://api.robinhood.com/pathfinder/inquiries/{machine_id}/user_view/"
+                if challenge_status == "validated":
+                    self.logger.info("Verification successful!")
+                    break
 
-    retry_attempts = 5
-    while time.time() - start_time < 120:
-        try:
-            inquiries_payload = {"sequence": 0, "user_input": {"status": "continue"}}
-            inquiries_response = request_post(inquiries_url, inquiries_payload, json=True)
-            if (
-                "type_context" in inquiries_response
-                and inquiries_response["type_context"]["result"] == "workflow_status_approved"
-            ):
-                print("Verification successful!")
-                return
-            else:
-                time.sleep(5)
-        except requests.exceptions.RequestException as e:
-            time.sleep(5)
-            print(f"API request failed: {e}")
-            retry_attempts -= 1
-            if retry_attempts == 0:
-                raise TimeoutError("Max retries reached. Assuming login approved and proceeding.") from e
-            print("Retrying workflow status check...")
-            continue
+                if challenge_type in ["sms", "email"] and challenge_status == "issued":
+                    user_code = input(f"Enter the {challenge_type} verification code sent to your device: ")
+                    challenge_url = f"https://api.robinhood.com/challenge/{challenge_id}/respond/"
+                    challenge_payload = {"response": user_code}
+                    challenge_response = self._request_post(challenge_url, challenge_payload)
 
-        if not inquiries_response:
-            time.sleep(5)
-            print("Error: No response from Robinhood API. Retrying...")
-            retry_attempts -= 1
-            if retry_attempts == 0:
-                raise TimeoutError("Max retries reached. Assuming login approved and proceeding.")
-            continue
+                    if challenge_response.get("status") == "validated":
+                        break
 
-        workflow_status = inquiries_response.get("verification_workflow", {}).get("workflow_status")
+        inquiries_url = f"https://api.robinhood.com/pathfinder/inquiries/{machine_id}/user_view/"
 
-        if workflow_status == "workflow_status_approved":
-            print("Workflow status approved! Proceeding with login...")
-            return
-        elif workflow_status == "workflow_status_internal_pending":
-            print("Still waiting for Robinhood to finalize login approval...")
-        else:
-            retry_attempts -= 1
-            if retry_attempts == 0:
-                raise TimeoutError("Max retries reached. Assuming login approved and proceeding.")
-
-    raise TimeoutError("Timeout reached. Assuming login is approved and proceeding.")
-
-
-# =============================================================================
-# PUBLIC API FUNCTIONS
-# =============================================================================
-
-def login(
-    username: Optional[str] = None,
-    password: Optional[str] = None,
-    expiresIn: int = 86400,
-    scope: str = "internal",
-    store_session: bool = True,
-    mfa_code: Optional[str] = None,
-    pickle_path: str = "",
-    pickle_name: str = "",
-) -> Optional[Dict]:
-    """Handles the login process to Robinhood, including multi-factor authentication, session persistence, and verification handling."""
-    print("Starting login process...")
-    device_token = generate_device_token()
-    home_dir = os.path.expanduser("~")
-    data_dir = os.path.join(home_dir, ".tokens")
-
-    if pickle_path:
-        if not os.path.isabs(pickle_path):
-            pickle_path = os.path.normpath(os.path.join(os.getcwd(), pickle_path))
-        data_dir = pickle_path
-
-    if not os.path.exists(data_dir):
-        os.makedirs(data_dir)
-
-    creds_file = "robinhood" + pickle_name + ".json"
-    pickle_path = os.path.join(data_dir, creds_file)
-
-    url = login_url()
-    login_payload = {
-        "client_id": "c82SH0WZOsabOXGP2sxqcj34FxkvfnWRZBKlBjFS",
-        "expires_in": expiresIn,
-        "grant_type": "password",
-        "password": password,
-        "scope": scope,
-        "username": username,
-        "device_token": device_token,
-        "try_passkeys": False,
-        "token_request_path": "/login",
-        "create_read_only_secondary_token": True,
-    }
-
-    if mfa_code:
-        login_payload["mfa_code"] = mfa_code
-
-    if os.path.isfile(pickle_path):
-        if store_session:
+        retry_attempts = 5
+        while time.time() - start_time < 120:
             try:
-                with open(pickle_path) as f:
-                    pickle_data = json.load(f)
-                    access_token = pickle_data["access_token"]
-                    token_type = pickle_data["token_type"]
-                    refresh_token = pickle_data["refresh_token"]
-                    pickle_device_token = pickle_data["device_token"]
-                    login_payload["device_token"] = pickle_device_token
-                    set_login_state(True)
-                    update_session("Authorization", f"{token_type} {access_token}")
-                    res = request_get(positions_url(), "pagination", {"nonzero": "true"}, jsonify_data=False)
-                    res.raise_for_status()
-                    return {
-                        "access_token": access_token,
-                        "token_type": token_type,
-                        "expires_in": expiresIn,
-                        "scope": scope,
-                        "detail": f"logged in using authentication in {creds_file}",
-                        "backup_code": None,
-                        "refresh_token": refresh_token,
-                    }
-            except Exception:
-                print(
-                    "ERROR: There was an issue loading session file. Authentication may be expired - logging in normally.",
-                    file=get_output(),
-                )
-                set_login_state(False)
-                update_session("Authorization", None)
-        else:
-            os.remove(pickle_path)
+                inquiries_payload = {"sequence": 0, "user_input": {"status": "continue"}}
+                inquiries_response = self._request_post(inquiries_url, inquiries_payload, is_json=True)
+                if (
+                        "type_context" in inquiries_response
+                        and inquiries_response["type_context"]["result"] == "workflow_status_approved"
+                ):
+                    self.logger.debug("Verification successful!")
+                    return
+                else:
+                    time.sleep(5)
+            except requests.exceptions.RequestException as error:
+                time.sleep(5)
+                self.logger.warning("API request failed: %s", error)
+                retry_attempts -= 1
+                if retry_attempts == 0:
+                    raise TimeoutError("Max retries reached. Assuming login approved and proceeding.") from error
+                self.logger.debug("Retrying workflow status check...")
+                continue
 
-    if not username:
-        username = input("Robinhood username: ")
+            if not inquiries_response:
+                time.sleep(5)
+                self.logger.warning("No response from Robinhood API. Retrying...")
+                retry_attempts -= 1
+                if retry_attempts == 0:
+                    raise TimeoutError("Max retries reached. Assuming login approved and proceeding.")
+                continue
+
+            workflow_status = inquiries_response.get("verification_workflow", {}).get("workflow_status")
+
+            if workflow_status == "workflow_status_approved":
+                self.logger.info("Workflow status approved! Proceeding with login...")
+                return
+            elif workflow_status == "workflow_status_internal_pending":
+                self.logger.info("Still waiting for Robinhood to finalize login approval...")
+            else:
+                retry_attempts -= 1
+                if retry_attempts == 0:
+                    raise TimeoutError("Max retries reached. Assuming login approved and proceeding.")
+
+        raise TimeoutError("Timeout reached. Assuming login is approved and proceeding.")
+
+    # -------------------------------------------------------------------------
+    # PUBLIC API METHODS
+    # -------------------------------------------------------------------------
+
+    def login(
+            self,
+            username: str,
+            password: str,
+            expires_in: int = 86400,
+            scope: str = "internal",
+            store_session: bool = True,
+            mfa_code: Optional[str] = None,
+            pickle_path: str = "",
+            pickle_name: str = "",
+    ) -> Optional[Dict]:
+        """Handles the login process to Robinhood, including multifactor authentication, session persistence, and verification handling."""
+        self.logger.debug("Starting login process...")
+        device_token = generate_device_token()
+        self._device_token = device_token
+        home_dir = os.path.expanduser("~")
+        data_dir = os.path.join(home_dir, ".tokens")
+
+        if pickle_path:
+            if not os.path.isabs(pickle_path):
+                pickle_path = os.path.normpath(os.path.join(os.getcwd(), pickle_path))
+            data_dir = pickle_path
+
+        if not os.path.exists(data_dir):
+            os.makedirs(data_dir)
+
+        creds_file = "robinhood" + pickle_name + ".json"
+        pickle_path = os.path.join(data_dir, creds_file)
+
+        login_payload = {
+            "client_id": CLIENT_ID,
+            "expires_in": expires_in,
+            "grant_type": "password",
+            "password": password,
+            "scope": scope,
+            "username": username,
+            "device_token": device_token,
+            "try_passkeys": False,
+            "token_request_path": "/login",
+            "create_read_only_secondary_token": True,
+        }
+
+        if mfa_code:
+            login_payload["mfa_code"] = mfa_code
+
+        if os.path.isfile(pickle_path):
+            if store_session:
+                try:
+                    with open(pickle_path) as f:
+                        pickle_data = json.load(f)
+                        access_token = pickle_data["access_token"]
+                        token_type = pickle_data["token_type"]
+                        refresh_token = pickle_data["refresh_token"]
+                        pickle_device_token = pickle_data["device_token"]
+                        login_payload["device_token"] = pickle_device_token
+                        self._device_token = pickle_device_token
+                        self._logged_in = True
+                        self._update_session("Authorization", f"{token_type} {access_token}")
+                        res = self._request_get(positions_url(), "pagination", {"nonzero": "true"}, jsonify_data=False)
+                        res.raise_for_status()
+                        return {
+                            "access_token": access_token,
+                            "token_type": token_type,
+                            "expires_in": expires_in,
+                            "scope": scope,
+                            "detail": f"logged in using authentication in {creds_file}",
+                            "backup_code": None,
+                            "refresh_token": refresh_token,
+                        }
+                except Exception as exc:
+                    self.logger.error(
+                        "There was an issue loading session file. "
+                        "Authentication may be expired - logging in normally.",
+                    )
+                    self.logger.exception(exc)
+                    self._logged_in = False
+                    self._update_session("Authorization", "")
+            else:
+                os.remove(pickle_path)
+
         login_payload["username"] = username
-    if not password:
-        password = getpass.getpass("Robinhood password: ")
         login_payload["password"] = password
 
-    data = request_post(url, login_payload)
+        data = self._request_post(LOGIN_URL, login_payload)
 
-    if data:
-        try:
-            if "verification_workflow" in data:
-                print("Verification required, handling challenge...")
-                workflow_id = data["verification_workflow"]["id"]
-                _validate_sherrif_id(login_payload["device_token"], workflow_id)
-                data = request_post(url, login_payload)
+        if data:
+            try:
+                if "verification_workflow" in data:
+                    self.logger.debug("Verification required, handling challenge...")
+                    workflow_id = data["verification_workflow"]["id"]
+                    self._validate_sherrif_id(str(login_payload["device_token"]), workflow_id)
+                    data = self._request_post(LOGIN_URL, login_payload)
 
-            if "access_token" in data:
-                token = f"{data['token_type']} {data['access_token']}"
-                update_session("Authorization", token)
-                set_login_state(True)
+                if "access_token" in data:
+                    token = f"{data['token_type']} {data['access_token']}"
+                    self._update_session("Authorization", token)
+                    self._logged_in = True
 
-            if store_session:
-                with open(pickle_path, "w") as f:
-                    json.dump(
-                        {
-                            "token_type": data["token_type"],
-                            "access_token": data["access_token"],
-                            "refresh_token": data["refresh_token"],
-                            "device_token": login_payload["device_token"],
-                        },
-                        f,
-                        indent=2,
-                    )
+                if store_session:
+                    with open(pickle_path, "w") as f:
+                        json.dump(
+                            {
+                                "token_type": data["token_type"],
+                                "access_token": data["access_token"],
+                                "refresh_token": data["refresh_token"],
+                                "device_token": login_payload["device_token"],
+                            },
+                            f,
+                            indent=2,
+                        )
 
+                return data
+
+            except Exception as exc:
+                self.logger.error("Error during login verification")
+                self.logger.exception(exc)
+
+        self.logger.error("Login failed. Check credentials and try again.")
+        return None
+
+    def logout(self) -> None:
+        """Clear session and logout."""
+        if not self._logged_in:
+            return
+        self._logged_in = False
+        self._update_session("Authorization", "")
+        self.logger.info("Logged out successfully.")
+
+    def load_portfolio_profile(self, account_number: Optional[str] = None, info: Optional[str] = None) -> Any:
+        """Gets the information associated with the portfolios profile.
+
+        Parameters:
+            - Withdrawable amount.
+            - Market value of account.
+            - Excess margin.
+        """
+        self._ensure_logged_in("load_portfolio_profile")
+        url = portfolio_profile_url(account_number)
+        if account_number is not None:
+            data = self._request_get(url)
+        else:
+            data = self._request_get(url, "indexzero")
+        return filter_data(data, info, self.logger)
+
+    def get_quotes(self, input_symbols: Union[str, List], info: Optional[str] = None) -> Any:
+        """Takes any number of stock tickers and returns information pertaining to its price."""
+        symbols = inputs_to_set(input_symbols)
+        url = quotes_url()
+        payload = {"symbols": ",".join(symbols)}
+        data = self._request_get(url, "results", payload)
+
+        if data is None or data == [None]:
             return data
 
-        except Exception as e:
-            print(f"Error during login verification: {e}")
+        for count, item in enumerate(data):
+            if item is None:
+                self.logger.warning(error_ticker_does_not_exist(symbols[count]))
 
-    print("Login failed. Check credentials and try again.")
-    return None
+        data = [item for item in data if item is not None]
 
+        return filter_data(data, info, self.logger)
 
-@login_required
-def logout() -> None:
-    set_login_state(False)
-    update_session("Authorization", None)
-    print("Logged out successfully.")
+    def get_all_positions(self, info: Optional[str] = None) -> Any:
+        """Returns a list containing every position ever traded."""
+        self._ensure_logged_in("get_all_positions")
+        url = positions_url()
+        data = self._request_get(url, "pagination")
+        return filter_data(data, info, self.logger)
 
+    def get_watchlist_by_name(self, name: str = "My First List", info: Optional[str] = None) -> Any:
+        self._ensure_logged_in("get_watchlist_by_name")
+        """Returns a list of information related to the stocks in a single watchlist."""
+        all_watchlists = self._request_get(watchlists_url(), "result")
+        watchlist_id = ""
+        for wl in all_watchlists.get("results", []):
+            if wl.get("display_name") == name:
+                watchlist_id = wl.get("id", "")
+                break
 
-@login_required
-def load_portfolio_profile(account_number: Optional[str] = None, info: Optional[str] = None) -> Any:
-    """Gets the information associated with the portfolios profile,
-    such as withdrawable amount, market value of account, and excess margin.
-    """
-    url = portfolio_profile_url(account_number)
-    if account_number is not None:
-        data = request_get(url)
-    else:
-        data = request_get(url, "indexzero")
-    return filter_data(data, info)
+        url = watchlists_url(name)
+        data = self._request_get(url, "list_id", {"list_id": watchlist_id})
+        return filter_data(data, info, self.logger)
 
+    def get_stock_historicals(
+            self,
+            input_symbols: Union[str, List],
+            interval: str = "hour",
+            span: str = "week",
+            bounds: str = "regular",
+            info: Optional[str] = None
+    ) -> Any:
+        """Represents the historical data for a stock."""
+        interval_check = ["5minute", "10minute", "hour", "day", "week"]
+        span_check = ["day", "week", "month", "3month", "year", "5year"]
+        bounds_check = ["extended", "regular", "trading"]
 
-def get_quotes(inputSymbols: Union[str, List], info: Optional[str] = None) -> Any:
-    """Takes any number of stock tickers and returns information pertaining to its price."""
-    symbols = inputs_to_set(inputSymbols)
-    url = quotes_url()
-    payload = {"symbols": ",".join(symbols)}
-    data = request_get(url, "results", payload)
+        if interval not in interval_check:
+            self.logger.error('Interval must be "5minute","10minute","hour","day",or "week"')
+            return [None]
+        if span not in span_check:
+            self.logger.warning('Span must be "day","week","month","3month","year",or "5year"')
+            return [None]
+        if bounds not in bounds_check:
+            self.logger.warning('Bounds must be "extended","regular",or "trading"')
+            return [None]
+        if (bounds == "extended" or bounds == "trading") and span != "day":
+            self.logger.warning('Extended and trading bounds can only be used with a span of "day"')
+            return [None]
 
-    if data is None or data == [None]:
-        return data
+        symbols = inputs_to_set(input_symbols)
+        url = historicals_url()
+        payload = {"symbols": ",".join(symbols), "interval": interval, "span": span, "bounds": bounds}
 
-    for count, item in enumerate(data):
-        if item is None:
-            print(error_ticker_does_not_exist(symbols[count]), file=get_output())
+        data = self._request_get(url, "results", payload)
+        if data is None or data == [None]:
+            return data
 
-    data = [item for item in data if item is not None]
+        hist_data = []
+        for count, item in enumerate(data):
+            if len(item.get("historicals", [])) == 0:
+                self.logger.warning(error_ticker_does_not_exist(symbols[count]))
+                continue
+            stock_symbol = item["symbol"]
+            for subitem in item["historicals"]:
+                subitem["symbol"] = stock_symbol
+                hist_data.append(subitem)
 
-    return filter_data(data, info)
-
-
-@login_required
-def get_all_positions(info: Optional[str] = None) -> Any:
-    """Returns a list containing every position ever traded."""
-    url = positions_url()
-    data = request_get(url, "pagination")
-    return filter_data(data, info)
-
-
-@login_required
-def get_watchlist_by_name(name: str = "My First List", info: Optional[str] = None) -> Any:
-    """Returns a list of information related to the stocks in a single watchlist."""
-    all_watchlists = request_get(watchlists_url(), "result")
-    watchlist_id = ""
-    for wl in all_watchlists.get("results", []):
-        if wl.get("display_name") == name:
-            watchlist_id = wl.get("id", "")
-            break
-
-    url = watchlists_url(name)
-    data = request_get(url, "list_id", {"list_id": watchlist_id})
-    return filter_data(data, info)
-
-
-def get_stock_historicals(
-    inputSymbols: Union[str, List],
-    interval: str = "hour",
-    span: str = "week",
-    bounds: str = "regular",
-    info: Optional[str] = None
-) -> Any:
-    """Represents the historical data for a stock."""
-    interval_check = ["5minute", "10minute", "hour", "day", "week"]
-    span_check = ["day", "week", "month", "3month", "year", "5year"]
-    bounds_check = ["extended", "regular", "trading"]
-
-    if interval not in interval_check:
-        print('ERROR: Interval must be "5minute","10minute","hour","day",or "week"', file=get_output())
-        return [None]
-    if span not in span_check:
-        print('ERROR: Span must be "day","week","month","3month","year",or "5year"', file=get_output())
-        return [None]
-    if bounds not in bounds_check:
-        print('ERROR: Bounds must be "extended","regular",or "trading"', file=get_output())
-        return [None]
-    if (bounds == "extended" or bounds == "trading") and span != "day":
-        print('ERROR: extended and trading bounds can only be used with a span of "day"', file=get_output())
-        return [None]
-
-    symbols = inputs_to_set(inputSymbols)
-    url = historicals_url()
-    payload = {"symbols": ",".join(symbols), "interval": interval, "span": span, "bounds": bounds}
-
-    data = request_get(url, "results", payload)
-    if data is None or data == [None]:
-        return data
-
-    histData = []
-    for count, item in enumerate(data):
-        if len(item.get("historicals", [])) == 0:
-            print(error_ticker_does_not_exist(symbols[count]), file=get_output())
-            continue
-        stockSymbol = item["symbol"]
-        for subitem in item["historicals"]:
-            subitem["symbol"] = stockSymbol
-            histData.append(subitem)
-
-    return filter_data(histData, info)
+        return filter_data(hist_data, info, self.logger)
