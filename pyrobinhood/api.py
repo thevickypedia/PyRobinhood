@@ -194,6 +194,20 @@ class RobinhoodClient:
         self._device_token = None
 
     # -------------------------------------------------------------------------
+    # PROPERTIES
+    # -------------------------------------------------------------------------
+
+    @property
+    def logged_in(self) -> bool:
+        """Return True if the client is authenticated."""
+        return self._logged_in
+
+    @property
+    def session(self) -> requests.Session:
+        """Return the underlying requests session."""
+        return self._session
+
+    # -------------------------------------------------------------------------
     # RATE LIMITING
     # -------------------------------------------------------------------------
 

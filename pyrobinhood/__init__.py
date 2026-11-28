@@ -1,1 +1,1 @@
-from .api import RobinhoodClient  # noqa: F401
+from .api import RobinhoodClient, generate_device_token  # noqa: F401
