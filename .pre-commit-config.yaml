@@ -41,7 +41,7 @@ repos:
         # SFS201: String literal formatting using .format method.
         # SFS301: String literal formatting using f-string.
         # D400: First line should end with a period.
-        args: [--max-line-length=120, --extend-ignore=SFS3 D107 D100 D104 D401 D412 SFS101 SFS201 D400 D103]
+        args: [--max-line-length=120, --extend-ignore=SFS3 D107 D100 D104 D401 D412 SFS101 SFS201 D400]
 
   - repo: https://github.com/PyCQA/isort
     rev: 5.13.2
