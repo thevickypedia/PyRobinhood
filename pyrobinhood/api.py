@@ -36,6 +36,12 @@ CLIENT_ID = "c82SH0WZOsabOXGP2sxqcj34FxkvfnWRZBKlBjFS"
 
 
 def default_logger() -> logging.Logger:
+    """Create and return a default logger for the PyRobinhood client.
+
+    Returns:
+        logging.Logger:
+        A configured logging.Logger instance with DEBUG level and StreamHandler.
+    """
     logger = logging.getLogger("PyRobinhood")
     logger.setLevel(logging.DEBUG)
     logger.addHandler(logging.StreamHandler())
@@ -48,10 +54,28 @@ def default_logger() -> logging.Logger:
 
 
 def error_argument_not_key_in_dictionary(keyword: str) -> str:
+    """Generate an error message for an invalid dictionary key.
+
+    Args:
+        keyword: The key that was not found in the dictionary.
+
+    Returns:
+        str:
+        A formatted error message string.
+    """
     return f'The keyword "{keyword}" is not a key in the dictionary.'
 
 
 def error_ticker_does_not_exist(ticker: str) -> str:
+    """Generate a warning message for an invalid stock ticker.
+
+    Args:
+        ticker: The invalid ticker symbol.
+
+    Returns:
+        str:
+        A formatted warning message string.
+    """
     return f'Warning: "{ticker}" is not a valid stock ticker. It is being ignored'
 
 
@@ -61,32 +85,77 @@ def error_ticker_does_not_exist(ticker: str) -> str:
 
 
 def portfolio_profile_url(account_number: str | None = None) -> str:
+    """Get the portfolio profile URL endpoint.
+
+    Args:
+        account_number: Optional account number for specific portfolio.
+
+    Returns:
+        str:
+        The portfolio profile API endpoint URL.
+    """
     if account_number:
         return f"https://api.robinhood.com/portfolios/{account_number}"
     return "https://api.robinhood.com/portfolios/"
 
 
 def quotes_url() -> str:
+    """Get the quotes URL endpoint.
+
+    Returns:
+        str:
+        The quotes API endpoint URL.
+    """
     return "https://api.robinhood.com/quotes/"
 
 
 def positions_url(account_number: str | None = None) -> str:
+    """Get the positions URL endpoint.
+
+    Args:
+        account_number: Optional account number for specific account positions.
+
+    Returns:
+        str:
+        The positions API endpoint URL.
+    """
     if account_number:
         return f"https://api.robinhood.com/positions/?account_number={account_number}"
     return "https://api.robinhood.com/positions/"
 
 
 def watchlists_url(name: str | None = None) -> str:
+    """Get the watchlists URL endpoint.
+
+    Args:
+        name: Optional watchlist name to get items URL.
+
+    Returns:
+        str:
+        The watchlists API endpoint URL.
+    """
     if name:
         return "https://api.robinhood.com/midlands/lists/items/"
     return "https://api.robinhood.com/midlands/lists/default/"
 
 
 def historicals_url() -> str:
+    """Get the historicals URL endpoint.
+
+    Returns:
+        str:
+        The historicals API endpoint URL.
+    """
     return "https://api.robinhood.com/quotes/historicals/"
 
 
 def instruments_url() -> str:
+    """Get the instruments URL endpoint.
+
+    Returns:
+        str:
+        The instruments API endpoint URL.
+    """
     return "https://api.robinhood.com/instruments/"
 
 
@@ -96,6 +165,18 @@ def instruments_url() -> str:
 
 
 def filter_data(data: Any, info: str | None, logger: logging.Logger) -> Any:
+    """Filter data by extracting a specific key from dict or list of dicts.
+
+    Args:
+        data: The data to filter (dict, list of dicts, or None).
+        info: The key to extract from the data. If None, returns data as-is.
+        logger: Logger instance for error reporting.
+
+    Returns:
+        Any:
+        Filtered data containing only the requested key, or original data if info is None.
+        Returns empty list or None for invalid keys depending on input type.
+    """
     if data is None:
         return data
     elif data == [None]:
@@ -123,6 +204,15 @@ def filter_data(data: Any, info: str | None, logger: logging.Logger) -> Any:
 
 
 def inputs_to_set(input_symbols: str | list | tuple | set) -> list[str]:
+    """Normalize input symbols to a deduplicated list of uppercase strings.
+
+    Args:
+        input_symbols: A string, list, tuple, or set of symbol strings.
+
+    Returns:
+        List[str]:
+        A list of unique uppercase symbol strings with whitespace stripped.
+    """
     symbols_list = []
     symbols_set = set()
 
@@ -143,6 +233,18 @@ def inputs_to_set(input_symbols: str | list | tuple | set) -> list[str]:
 
 
 def round_price(price: float | int) -> float:
+    """Round a price to appropriate decimal places based on its magnitude.
+
+    Args:
+        price: The price value to round.
+
+    Returns:
+        float:
+        The rounded price:
+        - 6 decimal places for prices <= 0.01
+        - 4 decimal places for prices < 1.0
+        - 2 decimal places for prices >= 1.0
+    """
     price = float(price)
     if price <= 1e-2:
         return round(price, 6)
@@ -152,6 +254,12 @@ def round_price(price: float | int) -> float:
 
 
 def generate_device_token() -> str:
+    """Generate a random device token for Robinhood authentication.
+
+    Returns:
+        str:
+        A UUID-like device token string with format xxxxxxxx-xxxx-xxxx-xxxx-xxxx.
+    """
     rands = [secrets.randbelow(256) for _ in range(16)]
     hexa = [str(hex(i + 256)).lstrip("0x")[1:] for i in range(256)]
     token = ""
@@ -212,7 +320,11 @@ class RobinhoodClient:
     # -------------------------------------------------------------------------
 
     def _apply_rate_limit(self) -> None:
-        """Apply rate limiting if enabled."""
+        """Apply rate limiting if enabled.
+
+        Sleeps to enforce the configured delay between requests when rate limiting
+        is enabled. Thread-safe using an internal lock.
+        """
         if not self._rate_limit_enabled:
             return
         with self._rate_limit_lock:
@@ -240,7 +352,14 @@ class RobinhoodClient:
     # -------------------------------------------------------------------------
 
     def _ensure_logged_in(self, method_name: str) -> None:
-        """Raise exception if not logged in."""
+        """Raise exception if not logged in.
+
+        Args:
+            method_name: The name of the method that requires authentication.
+
+        Raises:
+            Exception: If the client is not authenticated.
+        """
         if not self._logged_in:
             raise Exception(f"{method_name} can only be called when logged in")
 
@@ -249,11 +368,33 @@ class RobinhoodClient:
     # -------------------------------------------------------------------------
 
     def _update_session(self, key: str, value: str) -> None:
+        """Update a header in the session.
+
+        Args:
+            key: The header key to update.
+            value: The header value to set.
+        """
         self._session.headers[key] = value
 
     def _request_get(
         self, url: str, data_type: str = "regular", payload: dict | None = None, jsonify_data: bool = True
     ) -> Any:
+        """Perform a GET request with various response handling modes.
+
+        Args:
+            url: The URL to request.
+            data_type: Response handling mode - "regular", "results", "pagination", or "indexzero".
+            payload: Query parameters to send with the request.
+            jsonify_data: Whether to parse response as JSON.
+
+        Returns:
+            Response data based on data_type:
+            - "regular": Full JSON response or None on error
+            - "results": The "results" key from response
+            - "pagination": All results across paginated responses
+            - "indexzero": First item of "results" list
+            If jsonify_data is False, returns raw requests.Response object.
+        """
         self._apply_rate_limit()
         if data_type in ("results", "pagination"):
             data = [None]
@@ -319,6 +460,19 @@ class RobinhoodClient:
         is_json: bool = False,
         jsonify_data: bool = True,
     ) -> Any:
+        """Perform a POST request with various options.
+
+        Args:
+            url: The URL to request.
+            payload: Data to send in the request body.
+            timeout: Request timeout in seconds.
+            is_json: Whether to send payload as JSON (vs form-encoded).
+            jsonify_data: Whether to parse response as JSON.
+
+        Returns:
+            Parsed JSON response data if jsonify_data is True, otherwise
+            raw requests.Response object. Returns None on error.
+        """
         self._apply_rate_limit()
         data = None
         res = None
@@ -344,6 +498,14 @@ class RobinhoodClient:
     # -------------------------------------------------------------------------
 
     def _id_for_stock(self, symbol: str) -> str | None:
+        """Get the instrument ID for a stock symbol.
+
+        Args:
+            symbol: The stock ticker symbol.
+
+        Returns:
+            The instrument ID string, or None if not found or on error.
+        """
         try:
             symbol = symbol.upper().strip()
         except AttributeError as message:
@@ -360,11 +522,35 @@ class RobinhoodClient:
 
     @staticmethod
     def _get_sherrif_id(data: dict) -> str:
+        """Extract the verification ID from a user-machine response.
+
+        Args:
+            data: The response dictionary from the user-machine endpoint.
+
+        Returns:
+            The verification ID string.
+
+        Raises:
+            Exception: If no 'id' key is present in the data.
+        """
         if "id" in data:
             return data["id"]
         raise Exception("No verification ID returned in user-machine response")
 
     def _validate_sherrif_id(self, device_token: str, workflow_id: str) -> None:
+        """Handle the device verification workflow for Robinhood login.
+
+        This method polls the Robinhood API to complete device verification,
+        handling various challenge types (prompt, SMS, email) and waiting
+        for workflow approval.
+
+        Args:
+            device_token: The device token for this session.
+            workflow_id: The verification workflow ID from the login response.
+
+        Raises:
+            TimeoutError: If verification times out after 120 seconds.
+        """
         self.logger.debug("Starting verification process...")
         pathfinder_url = "https://api.robinhood.com/pathfinder/user_machine/"
         machine_payload = {"device_id": device_token, "flow": "suv", "input": {"workflow_id": workflow_id}}
@@ -474,8 +660,7 @@ class RobinhoodClient:
     ) -> dict | None:
         """Handles the login process to Robinhood.
 
-        Includes multifactor authentication, session persistence, and
-        verification handling.
+        Includes multifactor authentication, session persistence, and verification handling.
         """
         self.logger.debug("Starting login process...")
         device_token = generate_device_token()
