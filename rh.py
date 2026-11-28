@@ -1,5 +1,6 @@
 """
 Minimalistic Robinhood API client as a class.
+
 Contains: login, load_portfolio_profile, get_quotes, get_all_positions,
 get_watchlist_by_name, get_stock_historicals and their dependencies.
 """
@@ -10,7 +11,7 @@ import os
 import secrets
 import threading
 import time
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 import requests
 
@@ -45,6 +46,7 @@ def default_logger() -> logging.Logger:
 # ERROR MESSAGES
 # =============================================================================
 
+
 def error_argument_not_key_in_dictionary(keyword: str) -> str:
     return f'The keyword "{keyword}" is not a key in the dictionary.'
 
@@ -57,7 +59,8 @@ def error_ticker_does_not_exist(ticker: str) -> str:
 # URL ENDPOINTS
 # =============================================================================
 
-def portfolio_profile_url(account_number: Optional[str] = None) -> str:
+
+def portfolio_profile_url(account_number: str | None = None) -> str:
     if account_number:
         return f"https://api.robinhood.com/portfolios/{account_number}"
     return "https://api.robinhood.com/portfolios/"
@@ -67,13 +70,13 @@ def quotes_url() -> str:
     return "https://api.robinhood.com/quotes/"
 
 
-def positions_url(account_number: Optional[str] = None) -> str:
+def positions_url(account_number: str | None = None) -> str:
     if account_number:
         return f"https://api.robinhood.com/positions/?account_number={account_number}"
     return "https://api.robinhood.com/positions/"
 
 
-def watchlists_url(name: Optional[str] = None) -> str:
+def watchlists_url(name: str | None = None) -> str:
     if name:
         return "https://api.robinhood.com/midlands/lists/items/"
     return "https://api.robinhood.com/midlands/lists/default/"
@@ -91,7 +94,8 @@ def instruments_url() -> str:
 # DATA HELPERS
 # =============================================================================
 
-def filter_data(data: Any, info: Optional[str], logger: logging.Logger) -> Any:
+
+def filter_data(data: Any, info: str | None, logger: logging.Logger) -> Any:
     if data is None:
         return data
     elif data == [None]:
@@ -118,7 +122,7 @@ def filter_data(data: Any, info: Optional[str], logger: logging.Logger) -> Any:
     return data
 
 
-def inputs_to_set(input_symbols: Union[str, List, tuple, set]) -> List[str]:
+def inputs_to_set(input_symbols: str | list | tuple | set) -> list[str]:
     symbols_list = []
     symbols_set = set()
 
@@ -138,7 +142,7 @@ def inputs_to_set(input_symbols: Union[str, List, tuple, set]) -> List[str]:
     return symbols_list
 
 
-def round_price(price: Union[float, int]) -> float:
+def round_price(price: float | int) -> float:
     price = float(price)
     if price <= 1e-2:
         return round(price, 6)
@@ -162,14 +166,15 @@ def generate_device_token() -> str:
 # MAIN CLIENT CLASS
 # =============================================================================
 
+
 class RobinhoodClient:
     """Minimalistic Robinhood API client with no global state."""
 
     def __init__(
-            self,
-            logger: logging.Logger = default_logger(),
-            rate_limit_enabled: bool = False,
-            rate_limit_delay: float = 1.0,
+        self,
+        logger: logging.Logger | None = None,
+        rate_limit_enabled: bool = False,
+        rate_limit_delay: float = 1.0,
     ):
         """Initialize the client.
 
@@ -178,7 +183,7 @@ class RobinhoodClient:
             rate_limit_enabled: Enable automatic rate limiting
             rate_limit_delay: Seconds between requests when rate limiting enabled
         """
-        self.logger = logger
+        self.logger = logger or default_logger()
         self._session = requests.Session()
         self._session.headers.update(DEFAULT_HEADERS)
         self._logged_in = False
@@ -194,10 +199,12 @@ class RobinhoodClient:
 
     @property
     def logged_in(self) -> bool:
+        """Return True if the client is authenticated."""
         return self._logged_in
 
     @property
     def session(self) -> requests.Session:
+        """Return the underlying requests session."""
         return self._session
 
     # -------------------------------------------------------------------------
@@ -205,6 +212,7 @@ class RobinhoodClient:
     # -------------------------------------------------------------------------
 
     def _apply_rate_limit(self) -> None:
+        """Apply rate limiting if enabled."""
         if not self._rate_limit_enabled:
             return
         with self._rate_limit_lock:
@@ -215,10 +223,16 @@ class RobinhoodClient:
             self._last_request_time = time.time()
 
     def enable_rate_limiting(self, delay: float = 1.0) -> None:
+        """Enable automatic rate limiting between requests.
+
+        Args:
+            delay: Seconds to wait between requests.
+        """
         self._rate_limit_enabled = True
         self._rate_limit_delay = delay
 
     def disable_rate_limiting(self) -> None:
+        """Disable automatic rate limiting."""
         self._rate_limit_enabled = False
 
     # -------------------------------------------------------------------------
@@ -238,11 +252,7 @@ class RobinhoodClient:
         self._session.headers[key] = value
 
     def _request_get(
-            self,
-            url: str,
-            data_type: str = "regular",
-            payload: Optional[Dict] = None,
-            jsonify_data: bool = True
+        self, url: str, data_type: str = "regular", payload: dict | None = None, jsonify_data: bool = True
     ) -> Any:
         self._apply_rate_limit()
         if data_type in ("results", "pagination"):
@@ -288,7 +298,7 @@ class RobinhoodClient:
                     self.logger.error("Additional pages exist but could not be loaded.")
                     self.logger.exception(exc)
                     return data
-                self.logger.debug(f"Loading page %d ...", counter)
+                self.logger.debug("Loading page %d ...", counter)
                 counter += 1
                 for item in next_data["results"]:
                     data.append(item)
@@ -302,12 +312,12 @@ class RobinhoodClient:
         return data
 
     def _request_post(
-            self,
-            url: str,
-            payload: Optional[Dict] = None,
-            timeout: int = 16,
-            is_json: bool = False,
-            jsonify_data: bool = True
+        self,
+        url: str,
+        payload: dict | None = None,
+        timeout: int = 16,
+        is_json: bool = False,
+        jsonify_data: bool = True,
     ) -> Any:
         self._apply_rate_limit()
         data = None
@@ -333,7 +343,7 @@ class RobinhoodClient:
     # HELPER METHODS
     # -------------------------------------------------------------------------
 
-    def _id_for_stock(self, symbol: str) -> Optional[str]:
+    def _id_for_stock(self, symbol: str) -> str | None:
         try:
             symbol = symbol.upper().strip()
         except AttributeError as message:
@@ -349,7 +359,7 @@ class RobinhoodClient:
         return filter_data(data, "id", self.logger)
 
     @staticmethod
-    def _get_sherrif_id(data: Dict) -> str:
+    def _get_sherrif_id(data: dict) -> str:
         if "id" in data:
             return data["id"]
         raise Exception("No verification ID returned in user-machine response")
@@ -409,8 +419,8 @@ class RobinhoodClient:
                 inquiries_payload = {"sequence": 0, "user_input": {"status": "continue"}}
                 inquiries_response = self._request_post(inquiries_url, inquiries_payload, is_json=True)
                 if (
-                        "type_context" in inquiries_response
-                        and inquiries_response["type_context"]["result"] == "workflow_status_approved"
+                    "type_context" in inquiries_response
+                    and inquiries_response["type_context"]["result"] == "workflow_status_approved"
                 ):
                     self.logger.debug("Verification successful!")
                     return
@@ -452,17 +462,21 @@ class RobinhoodClient:
     # -------------------------------------------------------------------------
 
     def login(
-            self,
-            username: str,
-            password: str,
-            expires_in: int = 86400,
-            scope: str = "internal",
-            store_session: bool = True,
-            mfa_code: Optional[str] = None,
-            pickle_path: str = "",
-            pickle_name: str = "",
-    ) -> Optional[Dict]:
-        """Handles the login process to Robinhood, including multifactor authentication, session persistence, and verification handling."""
+        self,
+        username: str,
+        password: str,
+        expires_in: int = 86400,
+        scope: str = "internal",
+        store_session: bool = True,
+        mfa_code: str | None = None,
+        pickle_path: str = "",
+        pickle_name: str = "",
+    ) -> dict | None:
+        """Handles the login process to Robinhood.
+
+        Includes multifactor authentication, session persistence, and
+        verification handling.
+        """
         self.logger.debug("Starting login process...")
         device_token = generate_device_token()
         self._device_token = device_token
@@ -522,8 +536,7 @@ class RobinhoodClient:
                         }
                 except Exception as exc:
                     self.logger.error(
-                        "There was an issue loading session file. "
-                        "Authentication may be expired - logging in normally.",
+                        "There was an issue loading session file. Authentication may be expired - logging in normally.",
                     )
                     self.logger.exception(exc)
                     self._logged_in = False
@@ -579,7 +592,7 @@ class RobinhoodClient:
         self._update_session("Authorization", "")
         self.logger.info("Logged out successfully.")
 
-    def load_portfolio_profile(self, account_number: Optional[str] = None, info: Optional[str] = None) -> Any:
+    def load_portfolio_profile(self, account_number: str | None = None, info: str | None = None) -> Any:
         """Gets the information associated with the portfolios profile.
 
         Parameters:
@@ -595,7 +608,7 @@ class RobinhoodClient:
             data = self._request_get(url, "indexzero")
         return filter_data(data, info, self.logger)
 
-    def get_quotes(self, input_symbols: Union[str, List], info: Optional[str] = None) -> Any:
+    def get_quotes(self, input_symbols: str | list, info: str | None = None) -> Any:
         """Takes any number of stock tickers and returns information pertaining to its price."""
         symbols = inputs_to_set(input_symbols)
         url = quotes_url()
@@ -613,16 +626,16 @@ class RobinhoodClient:
 
         return filter_data(data, info, self.logger)
 
-    def get_all_positions(self, info: Optional[str] = None) -> Any:
+    def get_all_positions(self, info: str | None = None) -> Any:
         """Returns a list containing every position ever traded."""
         self._ensure_logged_in("get_all_positions")
         url = positions_url()
         data = self._request_get(url, "pagination")
         return filter_data(data, info, self.logger)
 
-    def get_watchlist_by_name(self, name: str = "My First List", info: Optional[str] = None) -> Any:
-        self._ensure_logged_in("get_watchlist_by_name")
+    def get_watchlist_by_name(self, name: str = "Watchlist", info: str | None = None) -> Any:
         """Returns a list of information related to the stocks in a single watchlist."""
+        self._ensure_logged_in("get_watchlist_by_name")
         all_watchlists = self._request_get(watchlists_url(), "result")
         watchlist_id = ""
         for wl in all_watchlists.get("results", []):
@@ -635,12 +648,12 @@ class RobinhoodClient:
         return filter_data(data, info, self.logger)
 
     def get_stock_historicals(
-            self,
-            input_symbols: Union[str, List],
-            interval: str = "hour",
-            span: str = "week",
-            bounds: str = "regular",
-            info: Optional[str] = None
+        self,
+        input_symbols: str | list,
+        interval: str = "hour",
+        span: str = "week",
+        bounds: str = "regular",
+        info: str | None = None,
     ) -> Any:
         """Represents the historical data for a stock."""
         interval_check = ["5minute", "10minute", "hour", "day", "week"]
