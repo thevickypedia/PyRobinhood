@@ -100,25 +100,28 @@ class TestInputsToSet:
     def test_single_string(self):
         """Single string input should return list with one uppercase symbol."""
         client = RobinhoodClient()
-        result = client.get_quotes("aapl")
+        _ = client.get_quotes("aapl")
         # We can't easily test the helper directly, but we can verify
         # the public method calls it correctly by mocking _request_get
 
     def test_list_input(self):
         """List input should return deduplicated uppercase symbols."""
         from pyrobinhood.api import inputs_to_set
+
         result = inputs_to_set(["AAPL", "tsla", "AAPL", "MSFT"])
         assert result == ["AAPL", "TSLA", "MSFT"]
 
     def test_tuple_input(self):
         """Tuple input should work."""
         from pyrobinhood.api import inputs_to_set
+
         result = inputs_to_set(("AAPL", "TSLA"))
         assert result == ["AAPL", "TSLA"]
 
     def test_set_input(self):
         """Set input should work."""
         from pyrobinhood.api import inputs_to_set
+
         result = inputs_to_set({"AAPL", "TSLA"})
         # Sets don't preserve order, but both should be present
         assert set(result) == {"AAPL", "TSLA"}
@@ -126,6 +129,7 @@ class TestInputsToSet:
     def test_non_string_filtered(self):
         """Non-string items should be filtered out."""
         from pyrobinhood.api import inputs_to_set
+
         result = inputs_to_set(["AAPL", 123, None, "TSLA"])
         assert result == ["AAPL", "TSLA"]
 
@@ -136,6 +140,7 @@ class TestFilterData:
     def test_filter_list_by_key(self):
         """filter_data should extract key from list of dicts."""
         from pyrobinhood.api import filter_data
+
         logger = logging.getLogger("test")
         logger.addHandler(logging.NullHandler())
         data = [{"symbol": "AAPL", "price": "150"}, {"symbol": "TSLA", "price": "250"}]
@@ -145,6 +150,7 @@ class TestFilterData:
     def test_filter_dict_by_key(self):
         """filter_data should extract key from single dict."""
         from pyrobinhood.api import filter_data
+
         logger = logging.getLogger("test")
         logger.addHandler(logging.NullHandler())
         data = {"symbol": "AAPL", "price": "150"}
@@ -154,6 +160,7 @@ class TestFilterData:
     def test_no_info_returns_full_data(self):
         """filter_data with info=None should return full data."""
         from pyrobinhood.api import filter_data
+
         logger = logging.getLogger("test")
         logger.addHandler(logging.NullHandler())
         data = [{"symbol": "AAPL"}]
@@ -163,6 +170,7 @@ class TestFilterData:
     def test_none_data_returns_none(self):
         """filter_data with None data should return None."""
         from pyrobinhood.api import filter_data
+
         logger = logging.getLogger("test")
         logger.addHandler(logging.NullHandler())
         result = filter_data(None, "symbol", logger)
@@ -171,6 +179,7 @@ class TestFilterData:
     def test_empty_list_returns_empty(self):
         """filter_data with empty list should return empty list."""
         from pyrobinhood.api import filter_data
+
         logger = logging.getLogger("test")
         logger.addHandler(logging.NullHandler())
         result = filter_data([], "symbol", logger)
@@ -179,6 +188,7 @@ class TestFilterData:
     def test_invalid_key_returns_empty(self):
         """filter_data with invalid key should log error and return empty."""
         from pyrobinhood.api import filter_data
+
         logger = logging.getLogger("test_invalid")
         logger.addHandler(logging.NullHandler())
         data = [{"symbol": "AAPL"}]
@@ -192,21 +202,25 @@ class TestRoundPrice:
     def test_small_price(self):
         """Prices <= 0.01 should round to 6 decimals."""
         from pyrobinhood.api import round_price
+
         assert round_price(0.001234567) == 0.001235
 
     def test_medium_price(self):
         """Prices < 1.0 should round to 4 decimals."""
         from pyrobinhood.api import round_price
+
         assert round_price(0.56789) == 0.5679
 
     def test_large_price(self):
         """Prices >= 1.0 should round to 2 decimals."""
         from pyrobinhood.api import round_price
+
         assert round_price(150.56789) == 150.57
 
     def test_int_input(self):
         """Integer input should work."""
         from pyrobinhood.api import round_price
+
         assert round_price(150) == 150.0
 
 
@@ -285,15 +299,22 @@ class TestPublicMethodsWithMockedNetwork:
         mock_response = MagicMock()
         mock_response.json.return_value = {
             "results": [
-                {"symbol": "AAPL", "historicals": [
-                    {"begins_at": "2024-01-01T00:00:00Z", "open_price": "150.00", "close_price": "151.00"},
-                ]}
+                {
+                    "symbol": "AAPL",
+                    "historicals": [
+                        {
+                            "begins_at": "2024-01-01T00:00:00Z",
+                            "open_price": "150.00",
+                            "close_price": "151.00",
+                        },
+                    ],
+                }
             ]
         }
         mock_response.raise_for_status = MagicMock()
         self.mock_session.get.return_value = mock_response
 
-        result = self.client.get_stock_historicals("AAPL", interval="day", span="month")
+        _ = self.client.get_stock_historicals("AAPL", interval="day", span="month")
 
         self.mock_session.get.assert_called_once()
         call_args = self.mock_session.get.call_args
@@ -325,7 +346,7 @@ class TestPublicMethodsWithMockedNetwork:
         assert result == [None]
 
     def test_logout_clears_session(self):
-        """logout should clear auth header and logged_in flag."""
+        """Logout should clear auth header and logged_in flag."""
         self.client._logged_in = True
         self.client._session.headers["Authorization"] = "Bearer token"
 
@@ -335,7 +356,7 @@ class TestPublicMethodsWithMockedNetwork:
         assert self.client._session.headers.get("Authorization") == ""
 
     def test_logout_idempotent(self):
-        """logout should be safe to call multiple times."""
+        """Logout should be safe to call multiple times."""
         self.client.logout()
         self.client.logout()  # Should not raise
         assert self.client._logged_in is False
@@ -363,12 +384,12 @@ class TestLoginFlow:
         }
         self.mock_session.post.return_value = mock_response
 
-        with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"):
-            with patch("os.path.isfile", return_value=False):
-                with patch("os.makedirs"):
-                    with patch("os.path.expanduser", return_value="/home/test"):
-                        with patch("builtins.open", MagicMock()):
-                            result = self.client.login(username="test@example.com", password="testpass")
+        with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"), patch(
+            "os.path.isfile", return_value=False
+        ), patch("os.makedirs"), patch("os.path.expanduser", return_value="/home/test"), patch(
+            "builtins.open", MagicMock()
+        ):
+            result = self.client.login(username="test@example.com", password="testpass")
 
         assert result is not None
         assert result["access_token"] == "test_access_token"
@@ -385,16 +406,12 @@ class TestLoginFlow:
         }
         self.mock_session.post.return_value = mock_response
 
-        with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"):
-            with patch("os.path.isfile", return_value=False):
-                with patch("os.makedirs"):
-                    with patch("os.path.expanduser", return_value="/home/test"):
-                        with patch("builtins.open", MagicMock()):
-                            result = self.client.login(
-                                username="test@example.com",
-                                password="testpass",
-                                mfa_code="123456"
-                            )
+        with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"), patch(
+            "os.path.isfile", return_value=False
+        ), patch("os.makedirs"), patch("os.path.expanduser", return_value="/home/test"), patch(
+            "builtins.open", MagicMock()
+        ):
+            _ = self.client.login(username="test@example.com", password="testpass", mfa_code="123456")
 
         call_args = self.mock_session.post.call_args
         payload = call_args[1]["data"]
@@ -406,12 +423,12 @@ class TestLoginFlow:
         mock_response.json.return_value = {"error": "invalid_credentials"}
         self.mock_session.post.return_value = mock_response
 
-        with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"):
-            with patch("os.path.isfile", return_value=False):
-                with patch("os.makedirs"):
-                    with patch("os.path.expanduser", return_value="/home/test"):
-                        with patch("builtins.open", MagicMock()):
-                            result = self.client.login(username="test@example.com", password="wrongpass")
+        with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"), patch(
+            "os.path.isfile", return_value=False
+        ), patch("os.makedirs"), patch("os.path.expanduser", return_value="/home/test"), patch(
+            "builtins.open", MagicMock()
+        ):
+            result = self.client.login(username="test@example.com", password="wrongpass")
 
         assert result is None
         assert self.client._logged_in is False
@@ -427,16 +444,12 @@ class TestLoginFlow:
         }
         self.mock_session.post.return_value = mock_response
 
-        with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"):
-            with patch("os.path.isfile", return_value=False):
-                with patch("os.makedirs"):
-                    with patch("os.path.expanduser", return_value="/home/test"):
-                        with patch("builtins.open", MagicMock()) as mock_open:
-                            result = self.client.login(
-                                username="test@example.com",
-                                password="testpass",
-                                store_session=True
-                            )
+        with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"), patch(
+            "os.path.isfile", return_value=False
+        ), patch("os.makedirs"), patch("os.path.expanduser", return_value="/home/test"), patch(
+            "builtins.open", MagicMock()
+        ) as mock_open:
+            _ = self.client.login(username="test@example.com", password="testpass", store_session=True)
 
         # Verify file was written
         mock_open.assert_called()
@@ -455,7 +468,7 @@ class TestEdgeCases:
         mock_session.get.return_value = mock_response
         client._session = mock_session
 
-        result = client._id_for_stock("SPX")
+        _ = client._id_for_stock("SPX")
 
         mock_session.get.assert_called_once()
         call_args = mock_session.get.call_args
@@ -471,20 +484,20 @@ class TestEdgeCases:
         mock_session.get.return_value = mock_response
         client._session = mock_session
 
-        result = client._id_for_stock("AAPL")
+        _ = client._id_for_stock("AAPL")
 
         mock_session.get.assert_called_once()
         call_args = mock_session.get.call_args
         assert call_args[0][0] == "https://api.robinhood.com/instruments/"
 
     def test_session_property_returns_session(self):
-        """session property should return underlying requests session."""
+        """Session property should return underlying requests session."""
         client = RobinhoodClient()
         assert client.session is client._session
         assert isinstance(client.session, requests.Session)
 
     def test_logger_property_read_write(self):
-        """logger property should be readable and writable."""
+        """Logger property should be readable and writable."""
         client = RobinhoodClient()
         original_logger = client.logger
         new_logger = logging.getLogger("new_test")
@@ -517,16 +530,13 @@ class TestRequestHelpers:
         page1 = MagicMock()
         page1.json.return_value = {
             "results": [{"id": "1"}, {"id": "2"}],
-            "next": "https://api.robinhood.com/test?page=2"
+            "next": "https://api.robinhood.com/test?page=2",
         }
         page1.raise_for_status = MagicMock()
 
         # Second page
         page2 = MagicMock()
-        page2.json.return_value = {
-            "results": [{"id": "3"}],
-            "next": None
-        }
+        page2.json.return_value = {"results": [{"id": "3"}], "next": None}
         page2.raise_for_status = MagicMock()
 
         mock_session.get.side_effect = [page1, page2]
