@@ -1,0 +1,19 @@
+[project]
+name = "PyRobinhood"
+dynamic = ["version"]
+description = "A minimalistic python interface to interact with Robinhood API"
+requires-python = ">=3.8"
+dependencies = ["requests"]
+
+[tool.setuptools]
+packages = ["pyrobinhood"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pyrobinhood.version" }
+
+[project.optional-dependencies]
+dev = ["pre-commit", "pytest"]
+
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"

@@ -1,6 +1,6 @@
 # PyRobinhood
 
-A minimalistic Robinhood API client, containing only the essential functions and their dependencies.
+A minimalistic python interface to interact with Robinhood API
 
 ## Installation
 
