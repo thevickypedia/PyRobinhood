@@ -7,7 +7,7 @@ get_watchlist_by_name, get_stock_historicals and their dependencies.
 
 import json
 import logging
-import os
+import pathlib
 import secrets
 import threading
 import time
@@ -314,6 +314,58 @@ class RobinhoodClient:
     def session(self) -> requests.Session:
         """Return the underlying requests session."""
         return self._session
+
+    @property
+    def default_session_store(self) -> pathlib.Path:
+        """Return the default session store."""
+        return pathlib.Path("~").expanduser().joinpath(".tokens").joinpath("robinhood.json")
+
+    def has_valid_session(self, session_store: pathlib.Path | None = None) -> dict | None:
+        """Check if a valid session file exists and the session is still active.
+
+        Looks for a stored session file, loads it, and validates by making
+        a test API call to the positions' endpoint.
+
+        Returns:
+            dict: Token data (access_token, token_type, expires_in, scope,
+                  refresh_token, device_token) if session is valid, None otherwise.
+        """
+        if not session_store:
+            session_store = self.default_session_store
+        if not session_store.exists():
+            return None
+
+        try:
+            with session_store.open() as file:
+                pickle_data = json.load(file)
+                access_token = pickle_data["access_token"]
+                token_type = pickle_data["token_type"]
+                refresh_token = pickle_data["refresh_token"]
+                device_token = pickle_data["device_token"]
+
+            self._device_token = device_token
+            self._logged_in = True
+            self._update_session("Authorization", f"{token_type} {access_token}")
+
+            # Validate session with a test API call
+            res = self._request_get(positions_url(), "pagination", {"nonzero": "true"}, jsonify_data=False)
+            res.raise_for_status()
+
+            self.logger.debug("Existing session is valid")
+            return {
+                "access_token": access_token,
+                "token_type": token_type,
+                "expires_in": 86400,
+                "scope": "internal",
+                "detail": f"logged in using authentication in {str(session_store)}",
+                "backup_code": None,
+                "refresh_token": refresh_token,
+            }
+        except Exception as exc:
+            self.logger.debug("Existing session invalid or expired: %s", exc)
+            self._logged_in = False
+            self._update_session("Authorization", "")
+            return None
 
     # -------------------------------------------------------------------------
     # RATE LIMITING
@@ -655,8 +707,7 @@ class RobinhoodClient:
         scope: str = "internal",
         store_session: bool = True,
         mfa_code: str | None = None,
-        pickle_path: str = "",
-        pickle_name: str = "",
+        session_store: pathlib.Path | None = None,
     ) -> dict | None:
         """Handles the login process to Robinhood.
 
@@ -665,19 +716,6 @@ class RobinhoodClient:
         self.logger.debug("Starting login process...")
         device_token = generate_device_token()
         self._device_token = device_token
-        home_dir = os.path.expanduser("~")
-        data_dir = os.path.join(home_dir, ".tokens")
-
-        if pickle_path:
-            if not os.path.isabs(pickle_path):
-                pickle_path = os.path.normpath(os.path.join(os.getcwd(), pickle_path))
-            data_dir = pickle_path
-
-        if not os.path.exists(data_dir):
-            os.makedirs(data_dir)
-
-        creds_file = "robinhood" + pickle_name + ".json"
-        pickle_path = os.path.join(data_dir, creds_file)
 
         login_payload = {
             "client_id": CLIENT_ID,
@@ -695,43 +733,6 @@ class RobinhoodClient:
         if mfa_code:
             login_payload["mfa_code"] = mfa_code
 
-        if os.path.isfile(pickle_path):
-            if store_session:
-                try:
-                    with open(pickle_path) as f:
-                        pickle_data = json.load(f)
-                        access_token = pickle_data["access_token"]
-                        token_type = pickle_data["token_type"]
-                        refresh_token = pickle_data["refresh_token"]
-                        pickle_device_token = pickle_data["device_token"]
-                        login_payload["device_token"] = pickle_device_token
-                        self._device_token = pickle_device_token
-                        self._logged_in = True
-                        self._update_session("Authorization", f"{token_type} {access_token}")
-                        res = self._request_get(positions_url(), "pagination", {"nonzero": "true"}, jsonify_data=False)
-                        res.raise_for_status()
-                        return {
-                            "access_token": access_token,
-                            "token_type": token_type,
-                            "expires_in": expires_in,
-                            "scope": scope,
-                            "detail": f"logged in using authentication in {creds_file}",
-                            "backup_code": None,
-                            "refresh_token": refresh_token,
-                        }
-                except Exception as exc:
-                    self.logger.error(
-                        "There was an issue loading session file. Authentication may be expired - logging in normally.",
-                    )
-                    self.logger.exception(exc)
-                    self._logged_in = False
-                    self._update_session("Authorization", "")
-            else:
-                os.remove(pickle_path)
-
-        login_payload["username"] = username
-        login_payload["password"] = password
-
         data = self._request_post(LOGIN_URL, login_payload)
 
         if data:
@@ -748,17 +749,17 @@ class RobinhoodClient:
                     self._logged_in = True
 
                 if store_session:
-                    with open(pickle_path, "w") as f:
-                        json.dump(
-                            {
-                                "token_type": data["token_type"],
-                                "access_token": data["access_token"],
-                                "refresh_token": data["refresh_token"],
-                                "device_token": login_payload["device_token"],
-                            },
-                            f,
-                            indent=2,
-                        )
+                    session_store = session_store or self.default_session_store
+                    if session_store.suffix != ".json":
+                        raise ValueError("'session_store' will need to be a JSON file.")
+                    session_data = {
+                        "token_type": data["token_type"],
+                        "access_token": data["access_token"],
+                        "refresh_token": data["refresh_token"],
+                        "device_token": login_payload["device_token"],
+                    }
+                    session_store.parent.mkdir(exist_ok=True, parents=True)
+                    session_store.write_text(json.dumps(session_data, indent=2))
 
                 return data
 
