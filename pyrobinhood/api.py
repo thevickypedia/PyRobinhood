@@ -294,8 +294,8 @@ class RobinhoodClient:
             rate_limit_delay: Seconds between requests when rate limiting enabled
         """
         self.logger = logger or default_logger()
-        self._session_store = (
-            session_store or pathlib.Path("~").expanduser().joinpath(".tokens").joinpath("robinhood.json")
+        self._session_store = session_store or pathlib.Path("~").expanduser().joinpath(".tokens").joinpath(
+            "robinhood.json"
         )
         self._session = requests.Session()
         self._session.headers.update(DEFAULT_HEADERS)
@@ -346,10 +346,11 @@ class RobinhoodClient:
                 token_type = data_store["token_type"]
                 refresh_token = data_store["refresh_token"]
                 device_token = data_store["device_token"]
-                expires = data_store["expires"]
+                expires_in = data_store["expires_in"]
+                valid_until = data_store["valid_until"]
 
-            expires_in = expires - int(time.time())
-            if expires_in < 0:
+            # If valid_until is in the past; return None
+            if valid_until < int(time.time()):
                 return None
 
             self._device_token = device_token
@@ -366,9 +367,9 @@ class RobinhoodClient:
                 "access_token": access_token,
                 "token_type": token_type,
                 "expires_in": expires_in,
+                "valid_until": valid_until,
                 "scope": "internal",
                 "detail": f"logged in using authentication in {str(self._session_store)}",
-                "backup_code": None,
                 "refresh_token": refresh_token,
             }
         except Exception as exc:
@@ -713,7 +714,6 @@ class RobinhoodClient:
         self,
         username: str,
         password: str,
-        expires_in: int = 86_400,
         scope: str = "internal",
         store_session: bool = True,
         mfa_code: str | None = None,
@@ -728,7 +728,6 @@ class RobinhoodClient:
 
         login_payload = {
             "client_id": CLIENT_ID,
-            "expires_in": expires_in,
             "grant_type": "password",
             "password": password,
             "scope": scope,
@@ -761,7 +760,9 @@ class RobinhoodClient:
                     if self._session_store.suffix != ".json":
                         raise ValueError("'session_store' will need to be a JSON file.")
                     session_data = {
-                        "expires": int(time.time()) + expires_in,
+                        # valid_until (arbitrary) should match the decoded access_token (jwt)
+                        "valid_until": data["expires_in"] + int(time.time()),
+                        "expires_in": data["expires_in"],
                         "token_type": data["token_type"],
                         "access_token": data["access_token"],
                         "refresh_token": data["refresh_token"],
