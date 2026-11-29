@@ -281,6 +281,7 @@ class RobinhoodClient:
     def __init__(
         self,
         logger: logging.Logger | None = None,
+        session_store: pathlib.Path | None = None,
         rate_limit_enabled: bool = False,
         rate_limit_delay: float = 1.0,
     ):
@@ -288,10 +289,14 @@ class RobinhoodClient:
 
         Args:
             logger: Bring your own logger. Defaults to stream handler.
+            session_store: JSON filepath to retrieve existing session information.
             rate_limit_enabled: Enable automatic rate limiting
             rate_limit_delay: Seconds between requests when rate limiting enabled
         """
         self.logger = logger or default_logger()
+        self._session_store = (
+            session_store or pathlib.Path("~").expanduser().joinpath(".tokens").joinpath("robinhood.json")
+        )
         self._session = requests.Session()
         self._session.headers.update(DEFAULT_HEADERS)
         self._logged_in = False
@@ -312,31 +317,30 @@ class RobinhoodClient:
 
     @property
     def session(self) -> requests.Session:
-        """Return the underlying requests session."""
+        """Return the underlying requests' session."""
         return self._session
 
     @property
-    def default_session_store(self) -> pathlib.Path:
-        """Return the default session store."""
-        return pathlib.Path("~").expanduser().joinpath(".tokens").joinpath("robinhood.json")
+    def session_store(self) -> pathlib.Path:
+        """Return the path to session store."""
+        return self._session_store
 
-    def has_valid_session(self, session_store: pathlib.Path | None = None) -> dict | None:
+    def has_valid_session(self, recall: bool = True) -> dict | None:
         """Check if a valid session file exists and the session is still active.
 
-        Looks for a stored session file, loads it, and validates by making
-        a test API call to the positions' endpoint.
+        Args:
+            recall: Boolean flag to make a sample API call to test the session.
 
         Returns:
-            dict: Token data (access_token, token_type, expires_in, scope,
-                  refresh_token, device_token) if session is valid, None otherwise.
+            dict:
+            - Valid session: Token data (access_token, token_type, expires_in, scope, detail, refresh_token)
+            - Invalid session: None
         """
-        if not session_store:
-            session_store = self.default_session_store
-        if not session_store.exists():
+        if not self._session_store.exists():
             return None
 
         try:
-            with session_store.open() as file:
+            with self._session_store.open() as file:
                 data_store = json.load(file)
                 access_token = data_store["access_token"]
                 token_type = data_store["token_type"]
@@ -344,21 +348,26 @@ class RobinhoodClient:
                 device_token = data_store["device_token"]
                 expires = data_store["expires"]
 
+            expires_in = expires - int(time.time())
+            if expires_in < 0:
+                return None
+
             self._device_token = device_token
             self._logged_in = True
             self._update_session("Authorization", f"{token_type} {access_token}")
 
-            # Validate session with a test API call
-            res = self._request_get(positions_url(), "pagination", {"nonzero": "true"}, jsonify_data=False)
-            res.raise_for_status()
+            if recall:
+                # Validate session with a test API call
+                res = self._request_get(positions_url(), "pagination", {"nonzero": "true"}, jsonify_data=False)
+                res.raise_for_status()
 
             self.logger.debug("Existing session is valid")
             return {
                 "access_token": access_token,
                 "token_type": token_type,
-                "expires_in": expires - int(time.time()),
+                "expires_in": expires_in,
                 "scope": "internal",
-                "detail": f"logged in using authentication in {str(session_store)}",
+                "detail": f"logged in using authentication in {str(self._session_store)}",
                 "backup_code": None,
                 "refresh_token": refresh_token,
             }
@@ -704,11 +713,10 @@ class RobinhoodClient:
         self,
         username: str,
         password: str,
-        expires_in: int = 86400,
+        expires_in: int = 86_400,
         scope: str = "internal",
         store_session: bool = True,
         mfa_code: str | None = None,
-        session_store: pathlib.Path | None = None,
     ) -> dict | None:
         """Handles the login process to Robinhood.
 
@@ -750,8 +758,7 @@ class RobinhoodClient:
                     self._logged_in = True
 
                 if store_session:
-                    session_store = session_store or self.default_session_store
-                    if session_store.suffix != ".json":
+                    if self._session_store.suffix != ".json":
                         raise ValueError("'session_store' will need to be a JSON file.")
                     session_data = {
                         "expires": int(time.time()) + expires_in,
@@ -760,8 +767,8 @@ class RobinhoodClient:
                         "refresh_token": data["refresh_token"],
                         "device_token": login_payload["device_token"],
                     }
-                    session_store.parent.mkdir(exist_ok=True, parents=True)
-                    session_store.write_text(json.dumps(session_data, indent=2))
+                    self._session_store.parent.mkdir(exist_ok=True, parents=True)
+                    self._session_store.write_text(json.dumps(session_data, indent=2))
 
                 return data
 
