@@ -832,7 +832,7 @@ class RobinhoodClient:
     def get_watchlist_by_name(self, name: str = "Watchlist", info: str | None = None) -> Any:
         """Returns a list of information related to the stocks in a single watchlist."""
         self._ensure_logged_in("get_watchlist_by_name")
-        all_watchlists = self._request_get(watchlists_url(), "result")
+        all_watchlists = self._request_get(watchlists_url(), "results")
         watchlist_id = ""
         for wl in all_watchlists.get("results", []):
             if wl.get("display_name") == name:

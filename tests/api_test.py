@@ -381,6 +381,7 @@ class TestLoginFlow:
             "access_token": "test_access_token",
             "token_type": "Bearer",
             "refresh_token": "test_refresh_token",
+            "expires_in": 86_400,
         }
         self.mock_session.post.return_value = mock_response
 
@@ -441,18 +442,19 @@ class TestLoginFlow:
             "access_token": "test_access_token",
             "token_type": "Bearer",
             "refresh_token": "test_refresh_token",
+            "expires_in": 86_400,
         }
         self.mock_session.post.return_value = mock_response
 
         with patch("pyrobinhood.api.generate_device_token", return_value="test-device-token"), patch(
             "os.path.isfile", return_value=False
         ), patch("os.makedirs"), patch("os.path.expanduser", return_value="/home/test"), patch(
-            "builtins.open", MagicMock()
-        ) as mock_open:
+            "pathlib.Path.write_text"
+        ) as mock_write_text:
             _ = self.client.login(username="test@example.com", password="testpass", store_session=True)
 
         # Verify file was written
-        mock_open.assert_called()
+        mock_write_text.assert_called_once()
 
 
 class TestEdgeCases:
